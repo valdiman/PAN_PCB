@@ -20,7 +20,7 @@
 }
 
 # Read data ---------------------------------------------------------------
-dat <- read.csv("Data/Water/data_Uptake_noShaking.csv")
+dat <- read.csv("Data/Water/data_Uptake_noShakingV3.csv")
 
 # Remove extra rows
 dat <- dat %>%
@@ -29,7 +29,7 @@ dat <- dat %>%
 # Long format
 dat_long <- dat %>%
   pivot_longer(
-    cols = c(`PCB4`, `PCB18.30`, `PCB52`),
+    cols = c(`PCB4`, `PCB18`, `PCB52`),
     names_to = "compound",
     values_to = "concentration")
 
@@ -49,16 +49,16 @@ dat_long <- dat_long %>%
       unit == "ng" ~ "ng/kg",
       unit == "ng/100 mL" ~ "ng/L"))
 
-# Select PCB, 4, 18.30 or 52
-pcb4 <- dat_long %>% # select PCB
+# Select PCB, 4, 18 or 52
+pcb52 <- dat_long %>% # select PCB
   filter(
-    compound == "PCB4", # select PCB
+    compound == "PCB52", # select PCB
     !is.na(time_hr))
 
 # PAN
 pan <- dat_long %>%
   filter(
-    compound == "PCB4", # select PCB
+    compound == "PCB52", # select PCB
     unit_new == "ng/kg",
     !is.na(time_hr)
   ) %>%
@@ -67,7 +67,7 @@ pan <- dat_long %>%
 
 water <- dat_long %>%
   filter(
-    compound == "PCB4", # select PCB
+    compound == "PCB52", # select PCB
     unit_new == "ng/L",
     !is.na(time_hr)
   ) %>%
@@ -75,13 +75,9 @@ water <- dat_long %>%
   select(time_hr, replicate, Cw = concentration_new)
 
 # Prepare modeling dataset ------------------------------------------------
-model_dat <- left_join(
-  pan,
-  water,
-  by = c("time_hr", "replicate")
-) %>%
-  mutate(
-    Kpan_obs = Cpan / Cw)
+model_dat <- left_join(pan, water,
+                       by = c("time_hr", "replicate")) %>%
+  mutate(Kpan_obs = Cpan / Cw)
 
 # Quick inspection
 ggplot(model_dat, aes(time_hr, log10(Kpan_obs))) +
@@ -89,17 +85,17 @@ ggplot(model_dat, aes(time_hr, log10(Kpan_obs))) +
   theme_bw()
 
 # Fit first-order uptake model --------------------------------------------
-fitK <- nlsLM(
-  Kpan_obs ~ Kpan * (1 - exp(-ke * time_hr)),
-  data = model_dat,
-  start = list(
-    Kpan = max(model_dat$Kpan_obs),
-    ke = 0.5))
+fitK_log <- nlsLM(
+  log10(Kpan_obs) ~ log10(Kpan * (1 - exp(-ke * time_hr))),
+  data = model_dat %>%
+    filter(Kpan_obs > 0, time_hr > 0),
+  start = list(Kpan = max(model_dat$Kpan_obs),
+               ke = 0.5), lower = c(Kpan = 1e-6, ke = 1e-6))
 
-summary(fitK)
+summary(fitK_log)
 
 # Extract parameter estimates ---------------------------------------------
-coef_table <- summary(fitK)$coefficients
+coef_table <- summary(fitK_log)$coefficients
 
 Kpan <- coef_table["Kpan", "Estimate"]
 Kpan_SE <- coef_table["Kpan", "Std. Error"]
@@ -112,8 +108,7 @@ t90_SE <- log(10) * ke_SE / ke^2
 
 # Predict fitted curve ----------------------------------------------------
 pred_dat <- data.frame(
-  time_hr = seq(
-    min(model_dat$time_hr),
+  time_hr = seq(0,
     max(model_dat$time_hr),
     length.out = 1000))
 
@@ -124,12 +119,11 @@ pred_dat <- pred_dat %>%
 # Plot fitted model -------------------------------------------------------
 plot.k <- ggplot(model_dat, aes(time_hr, Kpan_obs)) +
   geom_point(size = 3, shape = 21) +
-  geom_line(data = pred_dat, aes(time_hr, Kpan_pred), linewidth = 0.5,
-            color = "black") +
-  annotate("text", x = 1, y = 10000, label = "PCB 4", hjust = 0,
+  geom_line(data = pred_dat %>% filter(Kpan_pred > 0),
+            aes(time_hr, Kpan_pred), linewidth = 0.5, color = "black") +
+  annotate("text", x = 1, y = 15000, label = "PCB 52", hjust = 0,
            size = 5) +
   scale_y_log10() +
-  #ylim(0, 5000) +
   theme_classic() +
   labs(x = "t (h)", y = expression(K[PAN]~"(L kg"^{-1}*")")) +
   theme(
@@ -142,55 +136,72 @@ plot.k <- ggplot(model_dat, aes(time_hr, Kpan_obs)) +
 plot.k
 
 # Export plot
-ggsave("Output/Plots/Water/PCB4_nonshaking.png",
+ggsave("Output/Plots/Water/PCB52_nonshakingV3.png",
        plot = plot.k, width = 6, height = 5, dpi = 500)
 
 # Model diagnostics -------------------------------------------------------
 model_dat <- model_dat %>%
   mutate(
-    fitted = predict(fitK),
-    residuals = residuals(fitK))
+    fitted = predict(fitK_log),
+    residuals = log10(Kpan_obs) - fitted)
 
 # Residuals vs time
 ggplot(model_dat, aes(time_hr, residuals)) +
   geom_point(size = 3) +
   geom_hline(yintercept = 0, linetype = 2) +
+  labs(
+    x = "Time (h)",
+    y = expression("Residuals ("*log[10]*" scale)")
+  ) +
   theme_bw()
 
 # Residuals vs fitted
 ggplot(model_dat, aes(fitted, residuals)) +
   geom_point(size = 3) +
   geom_hline(yintercept = 0, linetype = 2) +
+  labs(
+    x = expression("Fitted "*log[10]*"(K)"),
+    y = expression("Residuals ("*log[10]*" scale)")
+  ) +
   theme_bw()
 
 # Goodness of fit ---------------------------------------------------------
+# RMSE on log10 scale
 RMSE <- sqrt(mean(model_dat$residuals^2))
 
+# Residual sum of squares
 RSS <- sum(model_dat$residuals^2)
-TSS <- sum((model_dat$Kpan_obs - mean(model_dat$Kpan_obs))^2)
 
+# Total sum of squares on log10 scale
+TSS <- sum(
+  (log10(model_dat$Kpan_obs) -
+     mean(log10(model_dat$Kpan_obs)))^2
+)
+
+# Pseudo-R2
 R2 <- 1 - RSS / TSS
 
-fit_stats <- data.frame(
-  compound = "PCB52",
-  RMSE = RMSE,
-  R2 = R2)
+# Summary table
+fit_stats <- data.frame(compound = "PCB52", RMSE = RMSE, R2 = R2)
 
 fit_stats
 
 # Export parameter estimates ----------------------------------------------
 results <- data.frame(
   compound = "PCB52",
+  experiment = "No shaking",
   Kpan = Kpan,
   Kpan_SE = Kpan_SE,
   ke = ke,
   ke_SE = ke_SE,
   t90_hr = t90,
   t90_SE = t90_SE,
-  RMSE = RMSE,
-  R2 = R2)
+  RMSE_log10 = RMSE,
+  R2_log10 = R2)
 
-write.csv(results, "Output/Data/Water/PCB52_kinetic_parameters_nonshaking.csv",
+results
+
+write.csv(results, "Output/Data/Water/PCB52_kinetic_parameters_nonshakingV3.csv",
           row.names = FALSE)
 
 
