@@ -48,15 +48,15 @@ dat_long <- dat_long %>%
       unit == "ng/100 mL" ~ "ng/L"))
 
 # Select PCB, 4, 18 or 52
-pcb18 <- dat_long %>% # select PCB
+pcb52 <- dat_long %>% # select PCB
   filter(
-    compound == "PCB18", # select PCB
+    compound == "PCB52", # select PCB
     !is.na(time_hr))
 
 # PAN
 pan <- dat_long %>%
   filter(
-    compound == "PCB18", # select PCB
+    compound == "PCB52", # select PCB
     unit_new == "ng/kg",
     !is.na(time_hr)
   ) %>%
@@ -65,7 +65,7 @@ pan <- dat_long %>%
 
 water <- dat_long %>%
   filter(
-    compound == "PCB18", # select PCB
+    compound == "PCB52", # select PCB
     unit_new == "ng/L",
     !is.na(time_hr)
   ) %>%
