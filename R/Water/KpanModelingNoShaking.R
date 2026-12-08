@@ -5,6 +5,7 @@
 {
   install.packages("dplyr")
   install.packages("ggplot2")
+  install.packages("ggrepel")
   install.packages("stringr")
   install.packages("tidyr")
   install.packages("minpack.lm")
@@ -14,6 +15,7 @@
 {
   library(dplyr)
   library(ggplot2)
+  library(ggrepel)
   library(stringr)
   library(tidyr)
   library(minpack.lm)
@@ -21,10 +23,6 @@
 
 # Read data ---------------------------------------------------------------
 dat <- read.csv("Data/Water/data_Uptake_noShakingV3.csv")
-
-# Remove extra rows
-dat <- dat %>%
-  filter(sample_id != "sample_id")
 
 # Long format
 dat_long <- dat %>%
@@ -50,15 +48,15 @@ dat_long <- dat_long %>%
       unit == "ng/100 mL" ~ "ng/L"))
 
 # Select PCB, 4, 18 or 52
-pcb52 <- dat_long %>% # select PCB
+pcb18 <- dat_long %>% # select PCB
   filter(
-    compound == "PCB52", # select PCB
+    compound == "PCB18", # select PCB
     !is.na(time_hr))
 
 # PAN
 pan <- dat_long %>%
   filter(
-    compound == "PCB52", # select PCB
+    compound == "PCB18", # select PCB
     unit_new == "ng/kg",
     !is.na(time_hr)
   ) %>%
@@ -67,7 +65,7 @@ pan <- dat_long %>%
 
 water <- dat_long %>%
   filter(
-    compound == "PCB52", # select PCB
+    compound == "PCB18", # select PCB
     unit_new == "ng/L",
     !is.na(time_hr)
   ) %>%
@@ -79,10 +77,11 @@ model_dat <- left_join(pan, water,
                        by = c("time_hr", "replicate")) %>%
   mutate(Kpan_obs = Cpan / Cw)
 
-# Quick inspection
-ggplot(model_dat, aes(time_hr, log10(Kpan_obs))) +
+ggplot(model_dat, aes(time_hr, log10(Kpan_obs), color = replicate)) +
   geom_point(size = 3) +
-  theme_bw()
+  geom_text_repel(aes(label = replicate), size = 3.5) +
+  theme_bw() +
+  theme(legend.position = "none")
 
 # Fit first-order uptake model --------------------------------------------
 fitK_log <- nlsLM(
