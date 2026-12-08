@@ -202,12 +202,3 @@ results
 
 write.csv(results, "Output/Data/Water/PCB52_kinetic_parameters_nonshakingV3.csv",
           row.names = FALSE)
-
-
-
-
-
-
-
-
-

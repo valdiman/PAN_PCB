@@ -50,15 +50,15 @@ dat_long <- dat_long %>%
       unit == "ng/100 mL" ~ "ng/L"))
 
 # Select PCB, 4, 18.30 or 52
-pcb18 <- dat_long %>% # select PCB
+pcb4 <- dat_long %>% # select PCB
   filter(
-    compound == "PCB18.30", # select PCB
+    compound == "PCB4", # select PCB
     !is.na(time_hr))
 
 # PAN
 pan <- dat_long %>%
   filter(
-    compound == "PCB18.30", # select PCB
+    compound == "PCB4", # select PCB
     unit_new == "ng/kg",
     !is.na(time_hr)
   ) %>%
@@ -67,7 +67,7 @@ pan <- dat_long %>%
 
 water <- dat_long %>%
   filter(
-    compound == "PCB18.30", # select PCB
+    compound == "PCB4", # select PCB
     unit_new == "ng/L",
     !is.na(time_hr)
   ) %>%
@@ -80,26 +80,39 @@ model_dat <- left_join(
   water,
   by = c("time_hr", "replicate")
 ) %>%
-  mutate(
-    Kpan_obs = Cpan / Cw)
+  mutate(Kpan_obs = Cpan / Cw)
 
-# Quick inspection
-ggplot(model_dat, aes(time_hr, log10(Kpan_obs))) +
+# Select valid observations for model fitting
+fit_dat <- model_dat %>%
+  filter(
+    is.finite(Kpan_obs),
+    is.finite(time_hr),
+    Kpan_obs > 0,
+    time_hr > 0)
+
+# Quick inspection --------------------------------------------------------
+ggplot(fit_dat, aes(time_hr, log10(Kpan_obs), color = replicate)) +
   geom_point(size = 3) +
-  theme_bw()
+  geom_text_repel(aes(label = replicate), size = 3.5) +
+  theme_bw() +
+  theme(legend.position = "none")
 
-# Fit first-order uptake model --------------------------------------------
-fitK <- nlsLM(
-  Kpan_obs ~ Kpan * (1 - exp(-ke * time_hr)),
-  data = model_dat,
+# Fit first-order uptake model on log10 scale ------------------------------
+fitK_log <- nlsLM(
+  log10(Kpan_obs) ~ log10(Kpan * (1 - exp(-ke * time_hr))),
+  data = fit_dat,
   start = list(
-    Kpan = max(model_dat$Kpan_obs),
-    ke = 0.5))
+    Kpan = max(fit_dat$Kpan_obs),
+    ke = 0.5
+  ),
+  lower = c(
+    Kpan = 1e-6,
+    ke = 1e-6))
 
-summary(fitK)
+summary(fitK_log)
 
 # Extract parameter estimates ---------------------------------------------
-coef_table <- summary(fitK)$coefficients
+coef_table <- summary(fitK_log)$coefficients
 
 Kpan <- coef_table["Kpan", "Estimate"]
 Kpan_SE <- coef_table["Kpan", "Std. Error"]
@@ -113,90 +126,129 @@ t90_SE <- log(10) * ke_SE / ke^2
 # Predict fitted curve ----------------------------------------------------
 pred_dat <- data.frame(
   time_hr = seq(
-    min(model_dat$time_hr),
-    max(model_dat$time_hr),
-    length.out = 1000))
+    0,
+    max(fit_dat$time_hr),
+    length.out = 1000
+  )
+)
 
 pred_dat <- pred_dat %>%
   mutate(
-    Kpan_pred = Kpan * (1 - exp(-ke * time_hr)))
+    Kpan_pred = Kpan * (1 - exp(-ke * time_hr))
+  )
 
 # Plot fitted model -------------------------------------------------------
-plot.k <- ggplot(model_dat, aes(time_hr, Kpan_obs)) +
+plot.k <- ggplot(fit_dat, aes(time_hr, Kpan_obs)) +
   geom_point(size = 3, shape = 21) +
-  geom_line(data = pred_dat, aes(time_hr, Kpan_pred), linewidth = 0.5,
-            color = "black") +
-  annotate("text", x = 1, y = 20000, label = "PCB 52", hjust = 0,
-           size = 5) +
+  geom_line(
+    data = pred_dat %>% filter(Kpan_pred > 0),
+    aes(time_hr, Kpan_pred),
+    linewidth = 0.5,
+    color = "black"
+  ) +
+  annotate(
+    "text",
+    x = 1,
+    y = 20000,
+    label = "PCB 4",
+    hjust = 0,
+    size = 5
+  ) +
   scale_y_log10() +
   theme_classic() +
-  labs(x = "t (h)", y = expression(K[PAN]~"(L kg"^{-1}*")")) +
+  labs(
+    x = "t (h)",
+    y = expression(K[PAN]~"(L kg"^{-1}*")")
+  ) +
   theme(
     axis.text = element_text(face = "bold", size = 14),
     axis.title = element_text(face = "bold", size = 14),
     legend.text = element_text(size = 12),
-    legend.position = "right")
+    legend.position = "right"
+  )
 
 # See plot
 plot.k
 
-# Export plot
-ggsave("Output/Plots/Water/PCB52_shaking.png",
-       plot = plot.k, width = 6, height = 5, dpi = 500)
+# Export plot -------------------------------------------------------------
+ggsave(
+  "Output/Plots/Water/PCB4_shakingV2.png",
+  plot = plot.k,
+  width = 6,
+  height = 5,
+  dpi = 500
+)
 
 # Model diagnostics -------------------------------------------------------
-model_dat <- model_dat %>%
+fit_dat <- fit_dat %>%
   mutate(
-    fitted = predict(fitK),
-    residuals = residuals(fitK))
+    fitted = predict(fitK_log),
+    residuals = log10(Kpan_obs) - fitted
+  )
 
 # Residuals vs time
-ggplot(model_dat, aes(time_hr, residuals)) +
+ggplot(fit_dat, aes(time_hr, residuals)) +
   geom_point(size = 3) +
   geom_hline(yintercept = 0, linetype = 2) +
+  labs(
+    x = "Time (h)",
+    y = expression("Residuals ("*log[10]*" scale)")
+  ) +
   theme_bw()
 
 # Residuals vs fitted
-ggplot(model_dat, aes(fitted, residuals)) +
+ggplot(fit_dat, aes(fitted, residuals)) +
   geom_point(size = 3) +
   geom_hline(yintercept = 0, linetype = 2) +
+  labs(
+    x = expression("Fitted "*log[10]*"(K)"),
+    y = expression("Residuals ("*log[10]*" scale)")
+  ) +
   theme_bw()
 
 # Goodness of fit ---------------------------------------------------------
-RMSE <- sqrt(mean(model_dat$residuals^2))
+# RMSE on log10 scale
+RMSE <- sqrt(mean(fit_dat$residuals^2))
 
-RSS <- sum(model_dat$residuals^2)
-TSS <- sum((model_dat$Kpan_obs - mean(model_dat$Kpan_obs))^2)
+# Residual sum of squares on log10 scale
+RSS <- sum(fit_dat$residuals^2)
 
+# Total sum of squares on log10 scale
+TSS <- sum(
+  (log10(fit_dat$Kpan_obs) -
+     mean(log10(fit_dat$Kpan_obs)))^2
+)
+
+# Pseudo-R2 on log10 scale
 R2 <- 1 - RSS / TSS
 
+# Summary table
 fit_stats <- data.frame(
-  compound = "PCB52",
-  RMSE = RMSE,
-  R2 = R2)
+  compound = "PCB4",
+  RMSE_log10 = RMSE,
+  R2_log10 = R2
+)
 
 fit_stats
 
 # Export parameter estimates ----------------------------------------------
 results <- data.frame(
-  compound = "PCB52",
+  compound = "PCB18.30",
+  experiment = "Shaking",
   Kpan = Kpan,
   Kpan_SE = Kpan_SE,
   ke = ke,
   ke_SE = ke_SE,
   t90_hr = t90,
   t90_SE = t90_SE,
-  RMSE = RMSE,
-  R2 = R2)
+  RMSE_log10 = RMSE,
+  R2_log10 = R2
+)
 
-write.csv(results, "Output/Data/Water/PCB52_kinetic_parameters_shaking.csv",
-          row.names = FALSE)
+results
 
-
-
-
-
-
-
-
-
+write.csv(
+  results,
+  "Output/Data/Water/PCB18.30_kinetic_parameters_shaking.csv",
+  row.names = FALSE
+)
