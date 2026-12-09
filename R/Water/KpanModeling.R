@@ -5,6 +5,7 @@
 {
   install.packages("dplyr")
   install.packages("ggplot2")
+  install.packages("ggrepel")
   install.packages("stringr")
   install.packages("tidyr")
   install.packages("minpack.lm")
@@ -14,6 +15,7 @@
 {
   library(dplyr)
   library(ggplot2)
+  library(ggrepel)
   library(stringr)
   library(tidyr)
   library(minpack.lm)
@@ -29,7 +31,7 @@ dat <- dat %>%
 # Long format
 dat_long <- dat %>%
   pivot_longer(
-    cols = c(`PCB4`, `PCB18.30`, `PCB52`),
+    cols = c(`PCB4`, `PCB18`, `PCB52`),
     names_to = "compound",
     values_to = "concentration")
 
@@ -49,7 +51,7 @@ dat_long <- dat_long %>%
       unit == "ng" ~ "ng/kg",
       unit == "ng/100 mL" ~ "ng/L"))
 
-# Select PCB, 4, 18.30 or 52
+# Select PCB, 4, 18 or 52
 pcb4 <- dat_long %>% # select PCB
   filter(
     compound == "PCB4", # select PCB
@@ -82,16 +84,7 @@ model_dat <- left_join(
 ) %>%
   mutate(Kpan_obs = Cpan / Cw)
 
-# Select valid observations for model fitting
-fit_dat <- model_dat %>%
-  filter(
-    is.finite(Kpan_obs),
-    is.finite(time_hr),
-    Kpan_obs > 0,
-    time_hr > 0)
-
-# Quick inspection --------------------------------------------------------
-ggplot(fit_dat, aes(time_hr, log10(Kpan_obs), color = replicate)) +
+ggplot(model_dat, aes(time_hr, log10(Kpan_obs), color = replicate)) +
   geom_point(size = 3) +
   geom_text_repel(aes(label = replicate), size = 3.5) +
   theme_bw() +
@@ -100,14 +93,10 @@ ggplot(fit_dat, aes(time_hr, log10(Kpan_obs), color = replicate)) +
 # Fit first-order uptake model on log10 scale ------------------------------
 fitK_log <- nlsLM(
   log10(Kpan_obs) ~ log10(Kpan * (1 - exp(-ke * time_hr))),
-  data = fit_dat,
-  start = list(
-    Kpan = max(fit_dat$Kpan_obs),
-    ke = 0.5
-  ),
-  lower = c(
-    Kpan = 1e-6,
-    ke = 1e-6))
+  data = model_dat %>%
+    filter(Kpan_obs > 0, time_hr > 0),
+  start = list(Kpan = max(model_dat$Kpan_obs),
+               ke = 0.5), lower = c(Kpan = 1e-6, ke = 1e-6))
 
 summary(fitK_log)
 
@@ -125,17 +114,12 @@ t90_SE <- log(10) * ke_SE / ke^2
 
 # Predict fitted curve ----------------------------------------------------
 pred_dat <- data.frame(
-  time_hr = seq(
-    0,
-    max(fit_dat$time_hr),
-    length.out = 1000
-  )
-)
+  time_hr = seq(0, max(model_dat$time_hr),
+                length.out = 1000))
 
 pred_dat <- pred_dat %>%
   mutate(
-    Kpan_pred = Kpan * (1 - exp(-ke * time_hr))
-  )
+    Kpan_pred = Kpan * (1 - exp(-ke * time_hr)))
 
 # Plot fitted model -------------------------------------------------------
 plot.k <- ggplot(fit_dat, aes(time_hr, Kpan_obs)) +
